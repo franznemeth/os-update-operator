@@ -141,8 +141,9 @@ class Cluster:
         return self.custom.get_cluster_custom_object(GROUP, VERSION, PLURAL, name)
 
     def set_plan_status(self, name: str, status: dict):
-        # A list body makes the client send a JSON patch, which replaces status wholesale.
-        self.custom.patch_cluster_custom_object_status(GROUP, VERSION, PLURAL, name, [{"op": "add", "path": "/status", "value": status}])
+        # JSON patch replaces status wholesale (a merge patch would keep stale per-node keys).
+        self.custom.patch_cluster_custom_object_status(GROUP, VERSION, PLURAL, name, [{"op": "add", "path": "/status", "value": status}],
+                                                       _content_type="application/json-patch+json")
 
     def remove_annotation(self, name: str, key: str):
         self.custom.patch_cluster_custom_object(GROUP, VERSION, PLURAL, name, {"metadata": {"annotations": {key: None}}})
