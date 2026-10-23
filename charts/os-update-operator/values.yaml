@@ -1,0 +1,22 @@
+image:
+  repository: ghcr.io/franznemeth/os-update-operator
+  tag: ""  # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+
+# Update jobs run privileged in the release namespace, so it needs
+# pod-security.kubernetes.io/enforce=privileged (see README).
+
+tickSeconds: 30
+
+resources:
+  requests: {cpu: 10m, memory: 96Mi}
+  limits: {memory: 256Mi}
+
+nodeSelector: {}
+tolerations: []
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}

@@ -1,0 +1,127 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: updateplans.osupdate.fnemeth.net
+spec:
+  group: osupdate.fnemeth.net
+  scope: Cluster
+  names:
+    kind: UpdatePlan
+    plural: updateplans
+    singular: updateplan
+    shortNames: [up]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Schedule, type: string, jsonPath: .spec.schedule}
+        - {name: Paused, type: boolean, jsonPath: .spec.paused}
+        - {name: Reason, type: string, jsonPath: .status.haltReason}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [schedule]
+              properties:
+                nodeSelector:
+                  description: Label selector for the nodes this plan updates. Empty selects all nodes.
+                  type: object
+                  properties:
+                    matchLabels:
+                      type: object
+                      additionalProperties: {type: string}
+                    matchExpressions:
+                      type: array
+                      items:
+                        type: object
+                        required: [key, operator]
+                        properties:
+                          key: {type: string}
+                          operator: {type: string, enum: [In, NotIn, Exists, DoesNotExist]}
+                          values: {type: array, items: {type: string}}
+                maxUnavailable:
+                  description: Max selected nodes unavailable at once (number or percentage). Nodes already NotReady or cordoned count against it.
+                  x-kubernetes-int-or-string: true
+                  default: 1
+                schedule:
+                  description: Cron expression (UTC) that opens a maintenance window.
+                  type: string
+                window:
+                  description: How long after each cron fire new nodes may start, e.g. 4h or 1h30m.
+                  type: string
+                  pattern: '^([0-9]+[smhd])+$'
+                  default: 4h
+                paused:
+                  description: Finish in-flight nodes but start no new ones.
+                  type: boolean
+                  default: false
+                update:
+                  type: object
+                  default: {}
+                  properties:
+                    preset:
+                      type: string
+                      enum: [dnf, apt, none]
+                      default: dnf
+                    exclude:
+                      description: Package globs excluded from the preset upgrade. Replaces the default list.
+                      type: array
+                      items: {type: string}
+                      default: [kubelet, kubeadm, kubectl, kubernetes-cni, cri-tools, cri-o, "containerd*"]
+                    commands:
+                      description: Shell commands run on the host after the preset (or alone with preset none).
+                      type: array
+                      items: {type: string}
+                      default: []
+                    check:
+                      description: >-
+                        Optional host command run before draining, in addition to the preset's own check.
+                        Exit 0 = update needed, 1 = up to date (node is skipped, never cordoned), other = error (halts).
+                        With preset none and no check, every node is always updated.
+                      type: string
+                reboot:
+                  type: string
+                  enum: [IfRequired, Always, Never]
+                  default: IfRequired
+                drain:
+                  type: object
+                  default: {}
+                  properties:
+                    timeout:
+                      description: Halt the plan if the node isn't drained (PDBs respected) within this time.
+                      type: string
+                      pattern: '^([0-9]+[smhd])+$'
+                      default: 15m
+                health:
+                  type: object
+                  default: {}
+                  properties:
+                    timeout:
+                      description: Time after the update for the node to be Ready, its DaemonSet pods Ready and the check command to pass.
+                      type: string
+                      pattern: '^([0-9]+[smhd])+$'
+                      default: 15m
+                    command:
+                      description: Optional shell command run on the host after update/reboot; non-zero exit halts the plan.
+                      type: string
+                notify:
+                  type: object
+                  default: {}
+                  properties:
+                    webhookSecretRef:
+                      description: Secret in the operator namespace holding the webhook URL (POSTed on Halted/Completed).
+                      type: object
+                      required: [name]
+                      properties:
+                        name: {type: string}
+                        key: {type: string, default: url}
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
