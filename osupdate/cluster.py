@@ -30,6 +30,10 @@ def evictable(pod: dict) -> bool:
     )
 
 
+def created_by(pod: dict, t: dt.datetime) -> bool:
+    return dt.datetime.fromisoformat(pod["metadata"]["creationTimestamp"]) <= t
+
+
 def pod_ready_since(pod: dict, since) -> bool:
     for c in pod.get("status", {}).get("conditions") or []:
         if c["type"] == "Ready":
@@ -69,9 +73,9 @@ class Cluster:
     def _pods(self, node: str) -> list:
         return [self.dict(p) for p in self.core.list_pod_for_all_namespaces(field_selector=f"spec.nodeName={node}").items]
 
-    def drain(self, node: str) -> int:
-        """Request eviction of all evictable pods; returns how many are still there."""
-        pods = [p for p in self._pods(node) if evictable(p)]
+    def drain(self, node: str, cordoned: dt.datetime) -> int:
+        """Request eviction of all evictable pods from before the cordon; returns how many are still there."""
+        pods = [p for p in self._pods(node) if evictable(p) and created_by(p, cordoned)]
         for p in pods:
             meta = p["metadata"]
             body = client.V1Eviction(metadata=client.V1ObjectMeta(name=meta["name"], namespace=meta["namespace"]))

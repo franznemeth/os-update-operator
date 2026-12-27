@@ -94,6 +94,10 @@ spec:
                   type: object
                   default: {}
                   properties:
+                    enabled:
+                      description: Set false for single-node clusters, where evicted pods have nowhere to go. The node is then neither cordoned nor drained.
+                      type: boolean
+                      default: true
                     timeout:
                       description: Halt the plan if the node isn't drained (PDBs respected) within this time.
                       type: string

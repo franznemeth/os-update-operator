@@ -34,6 +34,12 @@ YAML
 dump() { kubectl get updateplans -o yaml; kubectl -n $NS get jobs,pods; kubectl -n $NS logs deploy/osupdate --tail=100; }
 trap 'echo "--- FAILED, state:"; dump' ERR
 
+# A nodeName-pinned pod bypasses the cordon and is recreated on the draining node; it must not block the drain.
+pinned=$(kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[0].metadata.name}')
+kubectl create deployment pinned --image=registry.k8s.io/pause:3.10 --dry-run=client -o json \
+  | jq --arg n "$pinned" '.spec.template.spec.nodeName = $n' | kubectl apply -f -
+kubectl rollout status deployment/pinned --timeout=2m
+
 echo "--- happy path"
 plan ok "true"
 kubectl wait updateplan/ok --for=jsonpath='{.status.phase}'=Completed --timeout=5m

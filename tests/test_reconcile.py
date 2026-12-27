@@ -4,7 +4,7 @@ import pytest
 
 from osupdate import reconcile as r
 from osupdate import scripts
-from osupdate.cluster import evictable, pod_ready_since, selector_string
+from osupdate.cluster import created_by, evictable, pod_ready_since, selector_string
 
 T0 = dt.datetime(2026, 10, 25, 3, 0, 30, tzinfo=dt.UTC)  # 30s into a Sunday 03:00 window
 
@@ -31,7 +31,7 @@ class FakeCluster:
     def list_nodes(self, sel): return list(self.nodes.values())
     def get_node(self, name): return self.nodes.get(name)
     def cordon(self, name, on): self.nodes[name]["spec"]["unschedulable"] = on
-    def drain(self, name): return self.pods_left
+    def drain(self, name, cordoned): return self.pods_left
     def daemonset_pods_ready(self, name, since): return self.ds_ready
     def job_result(self, name): return self.results.get(name)
 
@@ -176,6 +176,32 @@ def test_window_close_finishes_in_flight_then_goes_idle():
     assert s["phase"] == "Idle" and "1 nodes not updated" in s["message"]
 
 
+def test_control_plane_goes_last_and_failure_before_it_halts():
+    c = FakeCluster("a-master", "b", "c")
+    c.nodes["a-master"]["metadata"]["labels"] = {"node-role.kubernetes.io/control-plane": ""}
+    s, _ = run(c)
+    assert list(s["nodes"]) == ["b", "c", "a-master"]
+    s, _ = run(c, s)
+    c.finish("b")
+    s, _ = run(c, s)
+    assert states(s) == {"b": "Done", "c": "Draining", "a-master": "Pending"}
+    s, _ = run(c, s)
+    c.finish("c", ok=False, message="boom")
+    s, _ = run(c, s)
+    assert s["phase"] == "Halted" and states(s)["a-master"] == "Pending"
+    s, _ = run(c, s)
+    assert states(s)["a-master"] == "Pending"
+
+
+def test_drain_disabled_never_cordons():
+    c = FakeCluster("a")
+    c.pods_left = 5
+    spec = {**SPEC, "drain": {"enabled": False, "timeout": "15m"}}
+    s, _ = run(c, spec=spec)
+    s, _ = run(c, s, spec=spec)
+    assert states(s)["a"] == "Updating" and not c.nodes["a"]["spec"]["unschedulable"]
+
+
 def test_deleted_pending_node_is_skipped():
     c = FakeCluster("a", "b")
     s, _ = run(c)
@@ -212,6 +238,9 @@ def test_evictable_and_pod_ready_since():
     assert not evictable(pod(ownerReferences=[{"kind": "DaemonSet"}]))
     assert not evictable(pod(annotations={"kubernetes.io/config.mirror": "x"}))
     assert not evictable(pod(labels={"osupdate.fnemeth.net/plan": "p"}))
+
+    old = pod(creationTimestamp="2026-10-25T03:00:00+00:00")
+    assert created_by(old, T0) and not created_by(old, T0 - dt.timedelta(minutes=5))
 
     ready = {"status": {"conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": "2026-10-25T03:10:00+00:00"}]}}
     assert pod_ready_since(ready, None)

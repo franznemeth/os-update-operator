@@ -48,6 +48,10 @@ def is_unavailable(node: dict) -> bool:
     return not is_ready(node) or bool(node.get("spec", {}).get("unschedulable"))
 
 
+def is_control_plane(node: dict) -> bool:
+    return "node-role.kubernetes.io/control-plane" in (node["metadata"].get("labels") or {})
+
+
 def job_name(plan: str, node: str, run: str, attempt: int, kind: str) -> str:
     return f"osupdate-{kind}-" + hashlib.sha1(f"{plan}/{node}/{run}/{attempt}".encode()).hexdigest()[:12]
 
@@ -59,6 +63,7 @@ def resume(status: dict) -> dict:
     for ns in status["nodes"].values():
         if ns["state"] == "Failed":
             ns.update(state="Pending", attempt=ns.get("attempt", 0) + 1, message="retrying after resume")
+            ns.pop("cordonedAt", None)
     status["phase"] = "Running"
     status.pop("haltReason", None)
     return status
@@ -75,7 +80,10 @@ def reconcile(plan: str, spec: dict, status: dict, cluster, now: dt.datetime, ot
     if phase not in ("Running", "Halted"):
         if not can_start or other_active or status.get("slot") == slot.isoformat():
             return status, events
-        names = sorted(n["metadata"]["name"] for n in cluster.list_nodes(spec.get("nodeSelector") or {}))
+        # Control-plane nodes go last, so a bad update halts on a worker first.
+        selected = sorted(cluster.list_nodes(spec.get("nodeSelector") or {}),
+                          key=lambda n: (is_control_plane(n), n["metadata"]["name"]))
+        names = [n["metadata"]["name"] for n in selected]
         status = {"phase": "Running", "slot": slot.isoformat(), "startedAt": now.isoformat(),
                   "nodes": {n: {"state": "Pending", "attempt": 0} for n in names}}
         events.append(("Normal", "Started", f"updating {len(names)} nodes"))
@@ -152,11 +160,15 @@ def _step(plan, run, name, ns, spec, cluster, now):
         move("Draining")
 
     if ns["state"] == "Draining":
-        cluster.cordon(name, True)
-        if cluster.drain(name) > 0:
-            if elapsed > parse_duration(spec["drain"]["timeout"]):
-                return f"drain did not finish within {spec['drain']['timeout']}"
-            return None
+        if spec["drain"].get("enabled", True):
+            cluster.cordon(name, True)
+            # Pods created after the cordon bypass it (spec.nodeName, or tolerating the taint) and
+            # would come back forever; like kubectl drain, only wait for the ones already there.
+            cordoned = ns.setdefault("cordonedAt", now.isoformat())
+            if cluster.drain(name, dt.datetime.fromisoformat(cordoned)) > 0:
+                if elapsed > parse_duration(spec["drain"]["timeout"]):
+                    return f"drain did not finish within {spec['drain']['timeout']}"
+                return None
         move("Updating")
 
     if ns["state"] == "Updating":
