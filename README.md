@@ -42,6 +42,7 @@ spec:
     check: ""                # extra host check before draining: exit 0 = needed, 1 = up to date, else error
   reboot: IfRequired         # IfRequired | Always | Never
   drain:
+    enabled: true            # false on single-node clusters: neither cordon nor drain
     timeout: 15m
   health:
     timeout: 15m             # Ready + DaemonSet pods Ready + command, measured from end of update
@@ -50,8 +51,8 @@ spec:
     webhookSecretRef: {name: osupdate-webhook, key: url}   # POST on Halted / Completed
 ```
 
-Write one plan for control-plane nodes (`maxUnavailable: 1`) and one for workers. Only one plan is
-active at a time; a halted plan also blocks the others.
+Nodes run in name order, control-plane nodes last. Only one plan is active at a time; a halted plan
+also blocks the others.
 
 **Update check**: before touching a node, the preset checks for updates (`dnf check-update`, or
 `apt-get -s upgrade` minus excluded packages), plus your `check` command if set, plus a pending reboot
